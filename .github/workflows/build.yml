@@ -1,4 +1,4 @@
-name: Criar JEComics
+name: Criar JEComics v2
 
 on:
   workflow_dispatch:
