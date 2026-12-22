@@ -1,0 +1,148 @@
+name: Criar JEComics
+
+on:
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: keiyoushi/extensions-source
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Escrever a extensao
+        run: |
+          M=src/pt/jecomics
+          P=$M/src/eu/kanade/tachiyomi/extension/pt/jecomics
+          mkdir -p $P
+
+          cat > $M/build.gradle.kts <<'FIM'
+          import io.github.keiyoushi.gradle.api.ContentWarning
+
+          plugins {
+              alias(kei.plugins.extension)
+          }
+
+          keiyoushi {
+              name = "JEComics"
+              versionCode = 1
+              contentWarning = ContentWarning.SAFE
+
+              source {
+                  lang = "pt-BR"
+                  baseUrl {
+                      custom("http://192.168.0.10:8765")
+                  }
+              }
+          }
+          FIM
+
+          cat > $P/JEComics.kt <<'FIM'
+          package eu.kanade.tachiyomi.extension.pt.jecomics
+
+          import eu.kanade.tachiyomi.source.model.FilterList
+          import eu.kanade.tachiyomi.source.model.MangasPage
+          import eu.kanade.tachiyomi.source.model.Page
+          import eu.kanade.tachiyomi.source.model.SChapter
+          import eu.kanade.tachiyomi.source.model.SManga
+          import keiyoushi.annotation.Source
+          import keiyoushi.network.Fetch
+          import keiyoushi.network.get
+          import keiyoushi.source.KeiSource
+          import keiyoushi.source.model.SMangaUpdate
+          import keiyoushi.utils.parseAs
+          import kotlinx.serialization.Serializable
+
+          @Serializable
+          class SerieDto(val id: String, val title: String, val thumbnail: String)
+
+          @Serializable
+          class CapituloDto(val id: String, val name: String)
+
+          @Source
+          abstract class JEComics : KeiSource() {
+
+              override val supportsLatest = false
+
+              override val imageFetch = Fetch.NONE
+
+              private suspend fun series(query: String): MangasPage {
+                  val lista = client.get("$baseUrl/series", Fetch.NONE).parseAs<List<SerieDto>>()
+                  val mangas = lista
+                      .filter { it.title.contains(query, ignoreCase = true) }
+                      .map { dto ->
+                          SManga.create().apply {
+                              url = dto.id
+                              title = dto.title
+                              thumbnail_url = baseUrl + dto.thumbnail
+                          }
+                      }
+                  return MangasPage(mangas, false)
+              }
+
+              override suspend fun getPopularMangaList(page: Int) = series("")
+
+              override suspend fun getLatestMangaList(page: Int) = series("")
+
+              override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList) = series(query)
+
+              override suspend fun getMangaUpdate(
+                  manga: SManga,
+                  chapters: List<SChapter>,
+                  fetchDetails: Boolean,
+                  fetchChapters: Boolean,
+              ): SMangaUpdate {
+                  val lista = client.get("$baseUrl/chapters/${manga.url}", Fetch.NONE)
+                      .parseAs<List<CapituloDto>>()
+                  val capitulos = lista.mapIndexed { i, dto ->
+                      SChapter.create().apply {
+                          url = "/pages/${manga.url}/${dto.id}"
+                          name = dto.name
+                          chapter_number = i + 1f
+                      }
+                  }.reversed()
+                  return SMangaUpdate(manga, capitulos)
+              }
+
+              override suspend fun getPageList(chapter: SChapter): List<Page> {
+                  val paginas = client.get(baseUrl + chapter.url, Fetch.NONE).parseAs<List<String>>()
+                  return paginas.mapIndexed { i, caminho -> Page(i, imageUrl = baseUrl + caminho) }
+              }
+
+              override fun getMangaUrl(manga: SManga) = "$baseUrl/series"
+
+              override fun getChapterUrl(chapter: SChapter) = baseUrl + chapter.url
+          }
+          FIM
+
+          # icone azul simples
+          cat > icone.py <<'FIM'
+          import os, struct, zlib
+          def bloco(t, d):
+              return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+          for nome, n in [("mdpi", 48), ("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144), ("xxxhdpi", 192)]:
+              pasta = f"src/pt/jecomics/res/mipmap-{nome}"
+              os.makedirs(pasta, exist_ok=True)
+              linhas = (b"\x00" + bytes((30, 90, 200)) * n) * n
+              png = (b"\x89PNG\r\n\x1a\n" + bloco(b"IHDR", struct.pack(">IIBBBBB", n, n, 8, 2, 0, 0, 0))
+                     + bloco(b"IDAT", zlib.compress(linhas)) + bloco(b"IEND", b""))
+              open(f"{pasta}/ic_launcher.png", "wb").write(png)
+          FIM
+          python3 icone.py
+
+          # carregar somente a JEComics
+          sed -i 's/^\s*loadAllIndividualExtensions()/loadIndividualExtension("pt", "jecomics")/' settings.gradle.kts
+
+      - name: Compilar
+        run: ./gradlew :src:pt:jecomics:assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jecomics-apk
+          path: src/pt/jecomics/build/outputs/apk/debug/*.apk
