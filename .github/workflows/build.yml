@@ -132,7 +132,7 @@ jobs:
           sed -i 's/^\s*loadAllIndividualExtensions()/loadIndividualExtension("pt", "jecomics")/' settings.gradle.kts
 
       - name: Compilar
-        run: ./gradlew :src:pt:jecomics:assembleDebug
+        run: ./gradlew :src:pt:jecomics:spotlessApply && ./gradlew :src:pt:jecomics:assembleDebug
 
       - uses: actions/upload-artifact@v4
         with:
